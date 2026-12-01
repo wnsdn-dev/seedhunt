@@ -42,7 +42,7 @@ class QueueTests(unittest.TestCase):
                        clock=self.clock, **kwargs)
 
     def who(self, owner='A'):
-        return {'protocol': 2, 'search_id': self.s.search_id,
+        return {'protocol': 3, 'search_id': self.s.search_id,
                 'worker_id': owner, 'vm': owner, 'gpu': 'fake'}
 
     def claim(self, owner='A'):
@@ -143,15 +143,14 @@ class QueueTests(unittest.TestCase):
         self.assertEqual(self.claim('C')['reason'], 'found')
         self.assertNotIn('lease', self.s.status()['found'])
 
-    def test_mismatched_search_and_configuration_rejected(self):
-        self.s.db.close()
-        changed = dict(self.cfg, target_address='different')
-        with self.assertRaises(ValueError):
-            c.State(changed, 'test-only-token', state_file=self.path,
-                    space_hi=10000, job_size=100, lease_ttl=20)
-        self.s = self.new_state()
+    def test_mismatched_protocol_and_space_lo_rejected(self):
         with self.assertRaises(c.QueueError):
             self.s.claim(dict(self.who(), protocol=1))
+        self.s.db.close()
+        with self.assertRaises(ValueError):
+            c.State(self.cfg, 'test-only-token', state_file=self.path, space_lo=5,
+                    space_hi=10000, job_size=100, lease_ttl=20)
+        self.s = self.new_state()
 
     def test_status_does_not_expose_lease_or_known_words(self):
         job = self.claim()

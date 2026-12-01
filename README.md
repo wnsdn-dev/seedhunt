@@ -1,4 +1,4 @@
-# seedhunt — dynamic GPU recovery queue (protocol 2)
+# seedhunt — dynamic GPU recovery queue (protocol 3)
 
 [한국어](README.ko.md)
 
@@ -24,6 +24,30 @@ running VM requires restarting that worker. Faster GPUs claim more jobs naturall
 Measured on one RTX PRO 6000 Blackwell: 30.42M raw candidates/s sustained over
 70.6 seconds with the current defaults (`direct64`, batch 2^24). Single-GPU
 measurement; multi-GPU scaling has not been measured.
+
+## Live settings
+
+`search.json` is re-read while the search runs: the coordinator polls it every
+`--reload-interval` seconds (default 2, `0` disables), on `SIGHUP`, and on
+`POST /api/reload`. CLI flags are only defaults; these optional `search.json` keys
+override them and take effect immediately.
+
+| Key | Effect when changed |
+| --- | --- |
+| `job_size` | New jobs use the new size; running jobs keep their boundaries |
+| `lease_ttl` | Applies from the next heartbeat/claim |
+| `space_hi` | Grows the range and queues the added candidates; it cannot drop below candidates already queued |
+| `price` | Cost/dashboard figures only |
+
+Editing the wallet fields (`known_words`, `unknown_positions`, `target_address`,
+`path`, `addr_limit`) is a **different search**. Each search keeps its own queue,
+checkpoints and progress in the same database, so reverting the edit resumes the
+earlier search instead of discarding it. Workers detect the change on their next
+request, stop the job they hold, fetch the new config and rebuild their engine; a
+worker still on the old search is refused with `409` and `"resync": true`.
+
+An invalid edit (bad JSON, a rejected range, an unusable unknown count) is logged
+and ignored, leaving the previous settings running.
 
 ## Start the coordinator
 
@@ -89,8 +113,9 @@ For manual starts: `python3 worker_gpu.py --server "$SEEDHUNT_SERVER"` (token fr
 - Preserve the SQLite database **and its WAL/SHM sidecars** on a persistent disk.
   For file-based backups, stop the coordinator cleanly first (or use SQLite backup).
   Disk loss is not recoverable from worker memory; backup separately.
-- Keep the same search configuration, range, job size and lease TTL when reopening
-  an existing state. Mismatches and corrupt state fail closed instead of resetting.
+- Reopening an existing state keeps every search it contains; `--space-lo`, however,
+  is fixed per search, and corrupt state fails closed instead of resetting.
+- Protocol 2 state databases are refused; start this version on a new state file.
 
 ## Upgrading the old fixed-slot version
 
@@ -154,6 +179,9 @@ No real wallet data is needed or accepted by these tests:
 ```sh
 python3 -m unittest discover -s tests -p 'test_queue.py' -v
 python3 -m unittest discover -s tests -p 'test_http_queue.py' -v
+python3 -m unittest discover -s tests -p 'test_reload.py' -v
+# Real kernels on CPU OpenCL, every unknown-position count:
+python3 tests/test_unknown_counts.py
 # On an OpenCL GPU; requires coincurve and pycryptodome for the CPU oracle:
 python3 tests/test_gpu.py
 # Sweep/signing (installs eth-account to cross-check, or skips that one test):
@@ -162,6 +190,8 @@ python3 -m unittest discover -s tests -p 'test_sweeper.py' -v
 
 The queue tests cover growth, non-overlapping assignments, persistence, stale
 reports, lease expiry, cancellation, completion retries and legacy migration.
+The reload tests cover live queue-knob changes, range growth, refused shrinks and
+invalid edits, search switches with preserved per-search progress, and worker resync.
 The GPU tests use only public deterministic vectors and a public fixture.
 Hashcat primitives are MIT licensed; the installer fetches their license with the
 pinned dependency. See THIRD_PARTY_NOTICES.md.

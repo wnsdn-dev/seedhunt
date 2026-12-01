@@ -11,11 +11,15 @@ import urllib.error
 import urllib.request
 import uuid
 
-PROTOCOL = 2
+PROTOCOL = 3
 
 
 class LeaseLost(Exception):
     pass
+
+
+class Resync(Exception):
+    """The coordinator's search configuration changed; rebuild against the new one."""
 
 
 class Client:
@@ -55,6 +59,13 @@ class LeaseGuard:
 
     def is_set(self):
         return self.cancelled or self.shutdown.is_set() or self.clock() >= self.deadline
+
+
+def wants_resync(error):
+    try:
+        return bool(json.load(error).get('resync'))
+    except Exception:
+        return False
 
 
 def save_found(directory, mnemonic):
@@ -181,6 +192,8 @@ class GpuWorker:
             try:
                 job = self.client.post('/api/claim', self.identity)
             except urllib.error.HTTPError as exc:
+                if exc.code == 409 and wants_resync(exc):
+                    raise Resync('coordinator settings changed') from exc
                 if exc.code in (400, 401, 403):
                     raise RuntimeError('coordinator rejected configuration/authentication') from exc
                 self.wait(2)
@@ -232,43 +245,67 @@ def main():
     for sig in (signal.SIGTERM, signal.SIGINT):
         signal.signal(sig, lambda *_: shutdown.set())
     client = Client(a.server, a.token)
-    while not shutdown.is_set():
-        try:
-            response = client.get('/api/config')
-            break
-        except urllib.error.HTTPError as exc:
-            if exc.code in (400, 401, 403):
-                raise SystemExit('coordinator rejected authentication') from None
-            shutdown.wait(2)
-        except Exception:
-            shutdown.wait(2)
-    else:
-        return
-    if response.get('protocol') != PROTOCOL:
-        raise SystemExit('coordinator/worker versions differ; upgrade both')
     words = engine_core.load_wordlist(a.wordlist)
-    engine_core.validate_config(response['config'], words)
+
+    def fetch_config():
+        """Current coordinator config; waits out restarts and rejected edits."""
+        while not shutdown.is_set():
+            try:
+                response = client.get('/api/config')
+            except urllib.error.HTTPError as exc:
+                if exc.code in (400, 401, 403):
+                    raise SystemExit('coordinator rejected authentication') from None
+                shutdown.wait(2)
+                continue
+            except Exception:
+                shutdown.wait(2)
+                continue
+            if response.get('protocol') != PROTOCOL:
+                raise SystemExit('coordinator/worker versions differ; upgrade both')
+            try:
+                engine_core.validate_config(response['config'], words)
+            except Exception as exc:
+                print(f'[worker] coordinator config unusable: {exc}', flush=True)
+                shutdown.wait(2)
+                continue
+            return response
+        return None
+
+    response = fetch_config()
+    if response is None:
+        return
     session = uuid.uuid4().hex[:16]
     errors = []
 
     def run_gpu(i, device):
         try:
-            # Compilation must not consume a lease.
-            engine = engine_core.Engine(device, response['config'], words,
-                                        batch=a.batch, inflight=a.inflight,
-                                        pbkdf2_variant=a.pbkdf2_variant,
-                                        pbkdf2_loops=a.pbkdf2_loops,
-                                        pbkdf2_local_size=a.pbkdf2_local_size)
-            identity = {'protocol': PROTOCOL, 'search_id': response['search_id'],
-                        'worker_id': f'{a.worker_id or a.vm}:{session}:gpu{i}',
-                        'vm': a.vm, 'gpu': device.name.strip()}
-            worker = GpuWorker(client, engine, identity, shutdown, a.workdir,
-                               heartbeat=a.heartbeat)
-            worker.cfg = response['config']
-            worker.rpc_url = a.rpc_url or response['config'].get('rpc_url')
-            worker.run()
-            if worker.notification_failed:
-                errors.append('found result is local but not acknowledged by coordinator')
+            current = response
+            while not shutdown.is_set():
+                # Compilation must not consume a lease.
+                engine = engine_core.Engine(device, current['config'], words,
+                                            batch=a.batch, inflight=a.inflight,
+                                            pbkdf2_variant=a.pbkdf2_variant,
+                                            pbkdf2_loops=a.pbkdf2_loops,
+                                            pbkdf2_local_size=a.pbkdf2_local_size)
+                identity = {'protocol': PROTOCOL, 'search_id': current['search_id'],
+                            'worker_id': f'{a.worker_id or a.vm}:{session}:gpu{i}',
+                            'vm': a.vm, 'gpu': device.name.strip()}
+                worker = GpuWorker(client, engine, identity, shutdown, a.workdir,
+                                   heartbeat=a.heartbeat)
+                worker.cfg = current['config']
+                worker.rpc_url = a.rpc_url or current['config'].get('rpc_url')
+                try:
+                    worker.run()
+                except Resync:
+                    print(f'[gpu{i}] coordinator settings changed; reloading', flush=True)
+                    updated = fetch_config()
+                    if updated is None:
+                        return
+                    current = updated
+                    continue
+                if worker.notification_failed:
+                    errors.append('found result is local but not acknowledged by coordinator')
+                return
         except Exception as exc:
             errors.append(type(exc).__name__)
             print(f'[gpu{i}] stopped with error: {type(exc).__name__}', flush=True)

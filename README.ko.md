@@ -1,4 +1,4 @@
-# seedhunt — 분산 GPU 복구 대기열 (프로토콜 2)
+# seedhunt — 분산 GPU 복구 대기열 (프로토콜 3)
 
 [English](README.md)
 
@@ -52,6 +52,28 @@ RTX PRO 6000 Blackwell 1장, 기본 설정(`direct64`, 배치 2^24), 70.6초 연
 417만이고, 2048회로 환산하면 초당 약 204만입니다. 우리 엔진은 주소 계산까지 하면서
 약 190만이므로 **하드웨어 한계의 약 93%**입니다. 코드로 더 짜낼 여지는 작습니다.
 여러 장 동시 성능(스케일링)은 아직 측정하지 않았습니다.
+
+## 설정 즉시 반영
+
+중앙 서버는 실행 중에도 `search.json`을 다시 읽습니다. `--reload-interval`초마다
+자동 확인(기본 2초, `0`이면 끔), `SIGHUP`, `POST /api/reload` 중 아무거나로 적용됩니다.
+실행 옵션은 기본값일 뿐이고, 아래 항목을 `search.json`에 넣으면 그 값이 즉시 적용됩니다.
+
+| 항목 | 바꿀 때 효과 |
+| --- | --- |
+| `job_size` | 다음에 만들어지는 작업부터 새 크기. 진행 중 작업의 구간은 그대로 |
+| `lease_ttl` | 다음 생존 신고·작업 배정부터 적용 |
+| `space_hi` | 탐색 범위를 늘려 추가분을 대기열에 넣음. 이미 배정된 구간 아래로는 못 줄임 |
+| `price` | 비용 표시에만 사용 |
+
+지갑 관련 항목(`known_words`, `unknown_positions`, `target_address`, `path`,
+`addr_limit`)을 바꾸면 **다른 탐색**이 됩니다. 탐색마다 대기열·체크포인트·진행률을
+같은 DB에 따로 보관하므로, 수정을 되돌리면 이전 탐색을 멈춘 지점부터 다시 이어갑니다.
+워커는 다음 요청에서 변경을 감지해 들고 있던 작업을 멈추고, 새 설정을 받아 엔진을
+다시 올립니다. 아직 이전 설정으로 요청하는 워커는 `409` + `"resync": true`로 거부됩니다.
+
+JSON 오류·허용되지 않는 범위·잘못된 모르는 자리 개수 같은 **잘못된 수정은 무시**되고
+기존 설정이 계속 돌아갑니다.
 
 ## 중앙 서버 실행
 
@@ -108,6 +130,7 @@ apt 계열에서는 필요한 패키지를 설치하고 hashcat의 OpenCL 소스
 - `path`: `m/44'/60'/0'/0/0` (고정)
 - `sweep_to`: 복구 즉시 보낼 주소 (송금을 원할 때만)
 - `rpc_url`: 이더리움 노드 JSON-RPC (송금을 원할 때만)
+- 선택: `job_size`, `lease_ttl`, `space_hi`, `price` — 넣으면 실행 중에도 즉시 적용
 
 ## 끊김·임대·체크포인트
 
@@ -167,6 +190,9 @@ VM은 계속 돌 수 있습니다. 찾은 VM의 디스크를 보존하세요. �
 ```sh
 python3 -m unittest discover -s tests -p 'test_queue.py' -v
 python3 -m unittest discover -s tests -p 'test_http_queue.py' -v
+python3 -m unittest discover -s tests -p 'test_reload.py' -v
+# CPU OpenCL에서 실제 커널로 모르는 자리 1~5개 모두 확인
+python3 tests/test_unknown_counts.py
 # OpenCL GPU에서 실행. CPU 기준값 계산에 coincurve와 pycryptodome이 필요합니다.
 python3 tests/test_gpu.py
 # 송금·서명 (eth-account를 설치해 교차 검증하거나 해당 테스트만 건너뜁니다)

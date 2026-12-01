@@ -37,12 +37,13 @@ class HttpQueueTests(unittest.TestCase):
         self.stop()
         self.tmp.cleanup()
 
-    def start(self, lease=10):
+    def start(self, lease=10, reload_interval=0.2):
         env = dict(os.environ, SEEDHUNT_TOKEN=self.token)
         self.process = subprocess.Popen([sys.executable, str(ROOT / 'coordinator.py'),
             '--config', str(self.config), '--state', str(self.state), '--port', str(self.port),
             '--host', '127.0.0.1', '--space-hi', '1000', '--job-size', '100',
-            '--lease-ttl', str(lease)], cwd=self.dir, env=env,
+            '--lease-ttl', str(lease), '--reload-interval', str(reload_interval)],
+            cwd=self.dir, env=env,
             stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)
         deadline = time.time() + 10
         while time.time() < deadline:
@@ -67,7 +68,7 @@ class HttpQueueTests(unittest.TestCase):
 
     def test_restart_retains_lease_then_expiry_reassigns_and_fences(self):
         config = self.start(lease=10)
-        identity = {'protocol': 2, 'search_id': config['search_id'], 'worker_id': 'old', 'vm': 'test', 'gpu': 'fake'}
+        identity = {'protocol': 3, 'search_id': config['search_id'], 'worker_id': 'old', 'vm': 'test', 'gpu': 'fake'}
         old = self.request('/api/claim', identity)
         self.request('/api/heartbeat', dict(identity, job_id=old['job_id'], lease=old['lease'], checked=37, rate=1.0))
         self.stop(force=True)
@@ -82,6 +83,62 @@ class HttpQueueTests(unittest.TestCase):
             self.request('/api/complete', dict(identity, job_id=old['job_id'], lease=old['lease'], checked=100))
         self.assertEqual(caught.exception.code, 409)
         self.assertEqual(self.request('/api/status')['raw_done'], 37)
+
+    def test_edited_config_applies_live_and_workers_resync(self):
+        config = self.start(lease=10)
+        identity = {'protocol': 3, 'search_id': config['search_id'],
+                    'worker_id': 'old', 'vm': 'test', 'gpu': 'fake'}
+        job = self.request('/api/claim', identity)
+        self.request('/api/complete', dict(identity, job_id=job['job_id'],
+                                           lease=job['lease'], checked=job['hi']))
+        self.config.write_text(json.dumps({'target_address': '0x' + '77' * 20,
+                                           'unknown_positions': [1, 4, 7, 10],
+                                           'job_size': 250}))
+        deadline = time.time() + 10
+        while time.time() < deadline:
+            updated = self.request('/api/config')
+            if updated['search_id'] != config['search_id']:
+                break
+            time.sleep(0.05)
+        self.assertNotEqual(updated['search_id'], config['search_id'])
+        self.assertEqual(updated['job_size'], 250)
+        self.assertEqual(self.request('/api/status')['raw_done'], 0)
+        with self.assertRaises(urllib.error.HTTPError) as caught:
+            self.request('/api/claim', identity)
+        self.assertEqual(caught.exception.code, 409)
+        self.assertTrue(json.load(caught.exception)['resync'])
+        fresh = self.request('/api/claim', dict(identity, search_id=updated['search_id']))
+        self.assertEqual((fresh['lo'], fresh['hi']), (0, 250))
+        # Reverting restores the first search and its finished prefix.
+        self.config.write_text(json.dumps({'target_address': '0x' + '00' * 20,
+                                           'unknown_positions': [1, 4, 7, 10]}))
+        reloaded = self.request('/api/reload', {})
+        self.assertEqual(reloaded['search_id'], config['search_id'])
+        self.assertEqual(self.request('/api/status')['raw_done'], 100)
+
+    def test_real_worker_resyncs_after_a_live_config_change(self):
+        config = self.start(lease=10)
+        worker = subprocess.Popen([sys.executable, str(ROOT / 'tests/fake_gpu_worker.py'),
+            '--server', f'http://127.0.0.1:{self.port}', '--vm', 'resync',
+            '--heartbeat', '0.05', '--workdir', str(self.dir)],
+            env=dict(os.environ, SEEDHUNT_TOKEN=self.token, TEST_GPUS='1'),
+            stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, start_new_session=True)
+        try:
+            deadline = time.time() + 5
+            while self.request('/api/status')['gpus'] != 1 and time.time() < deadline:
+                time.sleep(0.01)
+            self.config.write_text(json.dumps({'target_address': '0x' + '88' * 20,
+                                               'unknown_positions': [1, 4, 7, 10]}))
+            _, stderr = worker.communicate(timeout=30)
+            self.assertEqual(worker.returncode, 0, stderr.decode())
+            status = self.request('/api/status')
+            self.assertEqual(status['raw_done'], 1000)
+            self.assertNotEqual(self.request('/api/config')['search_id'],
+                                config['search_id'])
+        finally:
+            if worker.poll() is None:
+                os.killpg(worker.pid, signal.SIGKILL)
+                worker.wait()
 
     def test_downloads_have_only_published_files(self):
         self.start()

@@ -15,6 +15,7 @@
   "path": "m/44'/60'/0'/0/0",
   "addr_limit": 1,
   "_sweep_comment": "복구 즉시 전액 송금을 원할 때만. rpc_url 없으면 미서명 내용서만 로컬에 저장됩니다.",
+  "_settings_comment": "선택 항목. 넣으면 서버 실행 중에도 즉시 적용됩니다: job_size, lease_ttl, space_hi, price.",
   "sweep_to": "0x받을_주소",
   "rpc_url": "https://본인_이더리움_노드_RPC"
 }
