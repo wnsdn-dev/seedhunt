@@ -1,0 +1,20 @@
+{
+  "_comment": "아는 8단어만 자리번호와 함께. 0=첫 번째, 11=열두 번째. 모르는 4자리는 unknown_positions에. 이 파일은 본인 서버에만 두세요.",
+  "known_words": {
+    "0": "known-1st-word",
+    "2": "known-3rd-word",
+    "3": "known-4th-word",
+    "5": "known-6th-word",
+    "6": "known-7th-word",
+    "8": "known-9th-word",
+    "9": "known-10th-word",
+    "11": "known-12th-word"
+  },
+  "unknown_positions": [1, 4, 7, 10],
+  "target_address": "0x복구할_지갑_주소",
+  "path": "m/44'/60'/0'/0/0",
+  "addr_limit": 1,
+  "_sweep_comment": "복구 즉시 전액 송금을 원할 때만. rpc_url 없으면 미서명 내용서만 로컬에 저장됩니다.",
+  "sweep_to": "0x받을_주소",
+  "rpc_url": "https://본인_이더리움_노드_RPC"
+}

@@ -1,0 +1,92 @@
+<!doctype html><html lang="ko"><head><meta charset="utf-8">
+<title>seedhunt — GPU 관제</title>
+<style>
+:root{--bg:#0d1117;--panel:#161b22;--line:#30363d;--fg:#e6edf3;--dim:#8b949e;
+--ok:#3fb950;--warn:#d29922;--bad:#f85149;--acc:#58a6ff}
+*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--fg);
+font:14px/1.5 -apple-system,BlinkMacSystemFont,"Segoe UI",system-ui,sans-serif}
+.wrap{max-width:1180px;margin:0 auto;padding:20px}
+h1{font-size:17px;margin:0;letter-spacing:.3px}
+header{display:flex;align-items:baseline;gap:12px;margin-bottom:16px}
+.sub{color:var(--dim);font-size:12px}
+.found{background:#132d1a;border:1px solid var(--ok);padding:14px 16px;border-radius:8px;margin-bottom:16px}
+.found b{color:var(--ok)}
+.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(168px,1fr));gap:10px;margin-bottom:16px}
+.card{background:var(--panel);border:1px solid var(--line);border-radius:8px;padding:12px 14px}
+.card .k{color:var(--dim);font-size:11px;text-transform:uppercase;letter-spacing:.6px}
+.card .v{font-size:21px;font-variant-numeric:tabular-nums;margin-top:3px}
+.card .v small{font-size:12px;color:var(--dim);font-weight:normal}
+.bar{height:9px;background:#21262d;border-radius:5px;overflow:hidden;margin:10px 0 6px}
+.bar>div{height:100%;background:linear-gradient(90deg,#1f6feb,#58a6ff);transition:width .6s}
+table{width:100%;border-collapse:collapse;background:var(--panel);
+border:1px solid var(--line);border-radius:8px;overflow:hidden}
+th{text-align:left;font-size:11px;color:var(--dim);text-transform:uppercase;
+letter-spacing:.6px;padding:9px 12px;border-bottom:1px solid var(--line);font-weight:600}
+td{padding:9px 12px;border-bottom:1px solid #21262d;font-variant-numeric:tabular-nums}
+tr:last-child td{border-bottom:none}
+.pill{display:inline-block;padding:1px 8px;border-radius:10px;font-size:11px;font-weight:600}
+.running{background:#10331c;color:var(--ok)}.dead{background:#3d1416;color:var(--bad)}
+.idle{background:#30250a;color:var(--warn)}
+.mini{height:5px;background:#21262d;border-radius:3px;width:90px;display:inline-block;vertical-align:middle}
+.mini>div{height:100%;background:var(--acc);border-radius:3px}
+.dim{color:var(--dim)}
+footer{color:var(--dim);font-size:11px;margin-top:14px}
+</style></head><body><div class="wrap">
+<header><h1>seedhunt</h1><span class="sub" id="sub">연결 중…</span></header>
+<div id="found"></div>
+<div class="grid">
+  <div class="card"><div class="k">전체 진행률</div><div class="v" id="pct">–</div></div>
+  <div class="card"><div class="k">남은 예상 시간</div><div class="v" id="eta">–</div></div>
+  <div class="card"><div class="k">합산 속도</div><div class="v" id="rate">–</div></div>
+  <div class="card"><div class="k">작동 중 GPU</div><div class="v" id="act">–</div></div>
+  <div class="card"><div class="k">계산 비용 추정</div><div class="v" id="cost">–</div></div>
+</div>
+<div class="bar"><div id="pbar" style="width:0%"></div></div>
+<div class="sub" id="pdet"></div>
+<h1 style="font-size:13px;margin:18px 0 8px">GPU 목록</h1>
+<table><thead><tr><th>워커</th><th>VM</th><th>GPU</th><th>상태</th><th>작업 번호</th>
+<th>탐색 진행</th><th>속도</th><th>마지막 응답</th></tr></thead><tbody id="rows"></tbody></table>
+<footer id="foot"></footer></div>
+<script>
+const nf=n=>n>=1e12?(n/1e12).toFixed(2)+"조":n>=1e8?(n/1e8).toFixed(2)+"억":
+ n>=1e4?(n/1e4).toFixed(1)+"만":Math.round(n).toLocaleString();
+function dur(s){if(s==null||!isFinite(s))return"–";s=Math.max(0,s);
+ const d=Math.floor(s/86400),h=Math.floor(s%86400/3600),m=Math.floor(s%3600/60);
+ return d?`${d}일 ${h}시간`:h?`${h}시간 ${m}분`:`${m}분 ${Math.floor(s%60)}초`;}
+const esc=v=>String(v??"").replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
+async function tick(){
+ let d;try{d=await (await fetch("/api/status")).json()}catch(e){
+   document.getElementById("sub").textContent="서버 연결 끊김";return}
+ document.getElementById("sub").textContent=
+   `갱신 ${new Date().toLocaleTimeString("ko-KR")} · 가동 ${dur(d.elapsed)}`;
+ document.getElementById("pct").innerHTML=d.pct.toFixed(4)+"<small>%</small>";
+ document.getElementById("eta").innerHTML=dur(d.eta);
+ document.getElementById("rate").innerHTML=nf(d.rate)+"<small>/초</small>";
+ document.getElementById("act").innerHTML=d.active+
+   (d.dead?` <small style="color:var(--bad)">+${d.dead} 끊김</small>`:"");
+ document.getElementById("cost").innerHTML="$"+d.cost.toFixed(2)+
+   `<small> (${d.gpu_hours.toFixed(1)} GPU·h)</small>`;
+ document.getElementById("pbar").style.width=Math.max(d.pct,.15)+"%";
+ document.getElementById("pdet").textContent=
+  `후보 ${nf(d.raw_done)} / ${nf(d.raw_total)} 개 검사 · `+
+  `작업 대기 ${d.jobs_pending} / 진행 ${d.jobs_leased} / 완료 ${d.jobs_done}`+
+  (d.reassigned?` · ${d.reassigned}회 재배정`:"");
+ if(d.found){document.getElementById("found").innerHTML=
+   `<div class="found"><b>찾았습니다.</b> 워커 ${esc(d.found.worker_id)} · 주소 ${esc(d.found.address)}
+    <br><span class="sub">니모닉은 화면에 띄우지 않았습니다. 찾은 GPU VM의 FOUND_LOCAL*.txt 파일을 확인하세요.</span></div>`;}
+ document.getElementById("rows").innerHTML=d.workers.map(w=>{
+  const st=w.state==="running"?"running":w.state==="dead"?"dead":"idle";
+  const lab={running:"작동",dead:"끊김",idle:"대기"}[st];
+  return `<tr><td>${esc(w.worker_id)}</td><td class="dim">${esc(w.vm)}</td><td class="dim">${esc(w.gpu)}</td>
+   <td><span class="pill ${st}">${lab}</span></td>
+   <td class="dim">${w.job_id??"–"}</td>
+   <td><span class="mini"><div style="width:${(w.pct||0).toFixed(1)}%"></div></span>
+       <span class="dim"> ${(w.pct||0).toFixed(0)}%</span></td>
+   <td>${w.rate?nf(w.rate)+"/s":"–"}</td>
+   <td class="${w.age>120?'':'dim'}" ${w.age>120?'style="color:var(--bad)"':''}>${dur(w.age)} 전</td></tr>`
+ }).join("")||`<tr><td colspan="8" class="dim">아직 접속한 GPU가 없습니다.</td></tr>`;
+ document.getElementById("foot").textContent=
+  `GPU·시간당 $${d.price} · 관측된 작업 시간 기준 추정(실제 청구액 아님) · GPU 추가 시 자동 배정`;
+}
+tick();setInterval(tick,2000);
+</script></body></html>

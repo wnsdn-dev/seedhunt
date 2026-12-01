@@ -1,0 +1,28 @@
+{
+ "known": {
+  "0": "legal",
+  "2": "thank",
+  "3": "year",
+  "5": "sausage",
+  "6": "worth",
+  "8": "legal",
+  "9": "winner",
+  "11": "yellow"
+ },
+ "unknown_positions": [
+  1,
+  4,
+  7,
+  10
+ ],
+ "target_address": "0x58a57ed9d8d624cbd12e2c467d34787555bb1b25",
+ "path": "m/44'/60'/0'/0/0",
+ "answer_mnemonic": "legal winner thank year wave sausage worth useful legal winner thank yellow",
+ "answer_word_indices": [
+  2015,
+  1983,
+  1919,
+  1790
+ ],
+ "answer_N": 15384035852255
+}

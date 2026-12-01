@@ -1,0 +1,7 @@
+__pycache__/
+*.pyc
+search.json
+seedhunt_state.sqlite3*
+FOUND_LOCAL.txt
+FOUND.txt
+SWEEP.json
