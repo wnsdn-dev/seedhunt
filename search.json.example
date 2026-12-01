@@ -1,5 +1,5 @@
 {
-  "_comment": "아는 8단어만 자리번호와 함께. 0=첫 번째, 11=열두 번째. 모르는 4자리는 unknown_positions에. 이 파일은 본인 서버에만 두세요.",
+  "_comment": "아는 단어만 자리번호와 함께. 0=첫 번째, 11=열두 번째. 모르는 자리는 unknown_positions에 1~5개. 나머지 자리는 known_words로 모두 채우세요. 이 파일은 본인 서버에만 두세요.",
   "known_words": {
     "0": "known-1st-word",
     "2": "known-3rd-word",

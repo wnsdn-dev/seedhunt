@@ -28,7 +28,8 @@ class QueueTests(unittest.TestCase):
         self.directory = tempfile.TemporaryDirectory()
         self.path = Path(self.directory.name) / 'state.sqlite3'
         self.clock = Clock()
-        self.cfg = {'target_address': '0x' + '11' * 20}
+        self.cfg = {'target_address': '0x' + '11' * 20,
+                    'unknown_positions': [1, 4, 7, 10]}
         self.s = self.new_state()
 
     def tearDown(self):

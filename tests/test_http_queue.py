@@ -26,7 +26,8 @@ class HttpQueueTests(unittest.TestCase):
         self.tmp = tempfile.TemporaryDirectory()
         self.dir = Path(self.tmp.name)
         self.config = self.dir / 'public-test.json'
-        self.config.write_text(json.dumps({'target_address': '0x' + '00' * 20}))
+        self.config.write_text(json.dumps({'target_address': '0x' + '00' * 20,
+                                            'unknown_positions': [1, 4, 7, 10]}))
         self.state = self.dir / 'state.sqlite3'
         self.port = free_port()
         self.token = 'public-test-token'

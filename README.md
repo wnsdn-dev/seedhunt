@@ -2,9 +2,15 @@
 
 [한국어](README.ko.md)
 
-For an owner recovering a 12-word English BIP39 wallet with exactly four unknown
-words in known positions, no additional passphrase, and the known Ethereum address
+For an owner recovering a 12-word English BIP39 wallet with **one to five unknown
+words in any positions**, no additional passphrase, and the known Ethereum address
 at **`m/44'/60'/0'/0/0`**. Other paths/address indices are rejected.
+
+The unknown count comes from `unknown_positions` in `search.json`; engine, kernels
+and coordinator size the space from it. Each extra unknown word multiplies the raw
+space by 2048: 2048 (1 word), 4.19M (2), 8.59G (3), 17.59T (4), 36.03P (5). At the
+measured 30.42M raw/s one GPU covers 3 unknown words in minutes, 4 in about
+6.7 days, and 5 is out of reach.
 Never send real wallet words, credentials or recovered output to any third party.
 
 ## What changed

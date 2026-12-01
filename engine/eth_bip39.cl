@@ -270,6 +270,21 @@ KERNEL_FQ void init_preg(GLOBAL_AS u32 *g)
   }
 }
 
+#ifndef SEEDHUNT_UNKNOWN_CNT
+#define SEEDHUNT_UNKNOWN_CNT 4
+#endif
+#if SEEDHUNT_UNKNOWN_CNT < 1 || SEEDHUNT_UNKNOWN_CNT > 5
+#error "SEEDHUNT_UNKNOWN_CNT must be in 1..5"
+#endif
+
+// upos holds SEEDHUNT_UNKNOWN_CNT positions; N packs one 11-bit word index each.
+DECLSPEC void eth_apply_unknown (PRIVATE_AS u32 *idx, GLOBAL_AS const u32 *known_idx,
+  GLOBAL_AS const u32 *upos, const u64 N)
+{
+  for (u32 i = 0; i < 12; i++) idx[i] = known_idx[i];
+  for (u32 j = 0; j < SEEDHUNT_UNKNOWN_CNT; j++) idx[upos[j]] = (u32)((N >> (11 * j)) & 2047);
+}
+
 KERNEL_FQ void eth_filter(const u64 base, const u64 cnt,
   GLOBAL_AS const u32 *known_idx, GLOBAL_AS const u32 *upos,
   GLOBAL_AS u64 *cand, volatile GLOBAL_AS u32 *counter, const u32 maxc,
@@ -278,11 +293,7 @@ KERNEL_FQ void eth_filter(const u64 base, const u64 cnt,
   const u64 gid = get_global_id(0); if (gid >= cnt) return;
   const u64 N = base + gid;
   u32 word_idx[12];
-  for (u32 i = 0; i < 12; i++) word_idx[i] = known_idx[i];
-  word_idx[upos[0]] = (u32)(N & 2047);
-  word_idx[upos[1]] = (u32)((N >> 11) & 2047);
-  word_idx[upos[2]] = (u32)((N >> 22) & 2047);
-  word_idx[upos[3]] = (u32)((N >> 33) & 2047);
+  eth_apply_unknown (word_idx, known_idx, upos, N);
   if (bip39s_checksum_ok(word_idx, 12) == 0) return;
   u32 i = atomic_add((volatile GLOBAL_AS u32 *)counter, 1u);
   if (i < maxc) cand[i] = N;
@@ -298,11 +309,7 @@ KERNEL_FQ void eth_seed(GLOBAL_AS const u8 *wb, GLOBAL_AS const u8 *wl,
   if (gid >= (u64)ncand_buf[0]) return;
   const u64 N = candlist[gid];
   u32 word_idx[12];
-  for(u32 i=0;i<12;i++) word_idx[i]=known_idx[i];
-  word_idx[upos[0]]=(u32)(N&2047);
-  word_idx[upos[1]]=(u32)((N>>11)&2047);
-  word_idx[upos[2]]=(u32)((N>>22)&2047);
-  word_idx[upos[3]]=(u32)((N>>33)&2047);
+  eth_apply_unknown (word_idx, known_idx, upos, N);
   u8 mnem[216]; u32 mlen=eth_build_mnemonic(word_idx,wb,wl,mnem);
   u64 seed[8]; for(u32 i=0;i<8;i++) seed[i]=0;
 #ifdef SEEDHUNT_PBKDF2_DIRECT64
@@ -327,8 +334,7 @@ KERNEL_FQ void eth_seed_pair(GLOBAL_AS const u8 *wb, GLOBAL_AS const u8 *wl,
   {
     const u64 N = candlist[first + ((first + lane < count) ? lane : 0)];
     u32 idx[12];
-    for (u32 i = 0; i < 12; i++) idx[i] = known_idx[i];
-    for (u32 j = 0; j < 4; j++) idx[upos[j]] = (u32)((N >> (11 * j)) & 2047);
+    eth_apply_unknown (idx, known_idx, upos, N);
     lengths[lane] = eth_build_mnemonic(idx, wb, wl, lane ? words1 : words0);
   }
   u64 seed0[8], seed1[8];
@@ -351,8 +357,7 @@ KERNEL_FQ void eth_seed_init(GLOBAL_AS const u8 *wb, GLOBAL_AS const u8 *wl,
   if (gid >= ncand_buf[0]) return;
   const u64 N = candlist[gid];
   u32 idx[12];
-  for (u32 i = 0; i < 12; i++) idx[i] = known_idx[i];
-  for (u32 j = 0; j < 4; j++) idx[upos[j]] = (u32)((N >> (11 * j)) & 2047);
+  eth_apply_unknown (idx, known_idx, upos, N);
   u8 words[108];
   const u32 length = eth_build_mnemonic(idx, wb, wl, words);
   u64 ipad[8], opad[8], carry[8];

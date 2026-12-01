@@ -13,7 +13,8 @@ import time
 
 from flask import Flask, abort, jsonify, render_template, request, send_file
 
-RAW_TOTAL = 1 << 44
+RAW_TOTAL = 1 << 44  # default space: four unknown words
+MAX_UNKNOWN = 5
 HERE = Path(__file__).resolve().parent
 PROTOCOL = 2
 app = Flask(__name__)
@@ -27,6 +28,19 @@ class QueueError(Exception):
         self.status = status
 
 
+def raw_total(cfg):
+    """Raw candidate count for this config; one 11-bit index per unknown word."""
+    if 'unknown_positions' not in cfg:
+        raise ValueError('search config needs unknown_positions')
+    positions = sorted(int(x) for x in cfg['unknown_positions'])
+    if (len(set(positions)) != len(positions)
+            or not 1 <= len(positions) <= MAX_UNKNOWN
+            or any(not 0 <= pos < 12 for pos in positions)):
+        raise ValueError(
+            f'unknown_positions must be 1..{MAX_UNKNOWN} distinct positions in 0..11')
+    return 1 << (11 * len(positions))
+
+
 def search_fingerprint(cfg):
     fields = ('known_words', 'unknown_positions', 'target_address', 'path',
               'addr_limit', 'passphrase', 'bip39_passphrase')
@@ -36,11 +50,13 @@ def search_fingerprint(cfg):
 
 class State:
     def __init__(self, cfg, token, price=0.79, *, state_file='seedhunt_state.sqlite3',
-                 space_lo=0, space_hi=RAW_TOTAL, job_size=1 << 28,
+                 space_lo=0, space_hi=None, job_size=1 << 28,
                  lease_ttl=120, clock=time.time, legacy=None, legacy_total=None):
         if not token:
             raise ValueError('SEEDHUNT_TOKEN is required')
-        if not 0 <= space_lo < space_hi <= RAW_TOTAL or job_size < 1:
+        total = raw_total(cfg)
+        space_hi = total if space_hi is None else space_hi
+        if not 0 <= space_lo < space_hi <= total or job_size < 1:
             raise ValueError('invalid search range or job size')
         if lease_ttl < 10 or not math.isfinite(lease_ttl):
             raise ValueError('lease TTL must be at least 10 seconds')
@@ -353,7 +369,8 @@ def main():
     p.add_argument('--config', default='search.json')
     p.add_argument('--state', default=os.getenv('SEEDHUNT_STATE', 'seedhunt_state.sqlite3'))
     p.add_argument('--space-lo', type=int, default=0)
-    p.add_argument('--space-hi', type=int, default=RAW_TOTAL)
+    p.add_argument('--space-hi', type=int,
+                   help='default: the whole space implied by unknown_positions')
     p.add_argument('--job-size', type=int, default=1 << 28)
     p.add_argument('--lease-ttl', type=float, default=120)
     p.add_argument('--price', type=float, default=0.79)

@@ -16,7 +16,8 @@ HASHCAT_INC = os.environ.get(
     "SEEDHUNT_HASHCAT", os.path.expanduser("~/hashcat/OpenCL")
 )
 SUPPORTED_PATH = "m/44'/60'/0'/0/0"
-RAW_TOTAL = 1 << 44
+RAW_TOTAL = 1 << 44  # default space: four unknown words
+MAX_UNKNOWN = 5
 TABLE_POINTS = 64 * 15
 PBKDF2_VARIANTS = ("reference", "direct64", "pair2", "split64")
 FEATURES = (
@@ -44,12 +45,22 @@ def load_wordlist(path):
     return words
 
 
+def raw_total(unknown_count):
+    """Raw candidate count: one 11-bit word index per unknown position."""
+    if not isinstance(unknown_count, int) or not 1 <= unknown_count <= MAX_UNKNOWN:
+        raise ValueError(f"unknown positions must number 1..{MAX_UNKNOWN}")
+    return 1 << (11 * unknown_count)
+
+
 def validate_config(cfg, words):
     unknown = sorted(int(x) for x in cfg["unknown_positions"])
-    if len(unknown) != 4 or len(set(unknown)) != 4:
-        raise ValueError("exactly four distinct unknown positions are required")
+    if (len(set(unknown)) != len(unknown)
+            or not 1 <= len(unknown) <= MAX_UNKNOWN
+            or any(not 0 <= pos < 12 for pos in unknown)):
+        raise ValueError(
+            f"unknown_positions must be 1..{MAX_UNKNOWN} distinct positions in 0..11")
     known = {int(k): v for k, v in cfg["known_words"].items()}
-    if (len(known) != 8 or set(known) & set(unknown)
+    if (set(known) & set(unknown)
             or set(known) | set(unknown) != set(range(12))):
         raise ValueError("known and unknown positions must partition positions 0..11")
     if cfg.get("path", SUPPORTED_PATH) != SUPPORTED_PATH:
@@ -109,6 +120,8 @@ def build_definitions(dev):
 class Engine:
     """One GPU, in-order batches, shared precomputed generator table."""
 
+    space = RAW_TOTAL  # replaced per instance from the unknown-position count
+
     def __init__(self, dev, cfg, words, batch=1 << 22, inflight=8,
                  pbkdf2_variant="reference", pbkdf2_loops=256,
                  pbkdf2_local_size=None):
@@ -126,6 +139,7 @@ class Engine:
         self.dev, self.batch, self.inflight = dev, batch, inflight
         self.words = words
         self.unknown, self.known_idx, target = validate_config(cfg, words)
+        self.space = raw_total(len(self.unknown))
         self.completed_hi = None
         wb = bytearray(2048 * 8)
         wl = bytearray(2048)
@@ -136,7 +150,8 @@ class Engine:
 
         self.ctx = cl.Context([dev])
         self.q = cl.CommandQueue(self.ctx)
-        options = ["-I", HASHCAT_INC, "-I", str(Path(KERNEL_SRC).parent)]
+        options = ["-I", HASHCAT_INC, "-I", str(Path(KERNEL_SRC).parent),
+                   f"-DSEEDHUNT_UNKNOWN_CNT={len(self.unknown)}"]
         if pbkdf2_variant != "reference":
             options.append("-DSEEDHUNT_PBKDF2_" + pbkdf2_variant.upper())
         options.extend("-D" + item for item in build_definitions(dev))
@@ -192,8 +207,8 @@ class Engine:
         ).wait()
 
     def mnemonic(self, n):
-        if not 0 <= n < RAW_TOTAL:
-            raise ValueError("candidate index outside the 44-bit search space")
+        if not 0 <= n < self.space:
+            raise ValueError("candidate index outside the search space")
         full = list(self.known_idx)
         for j, pos in enumerate(self.unknown):
             full[pos] = (n >> (11 * j)) & 2047
@@ -232,7 +247,7 @@ class Engine:
         Returns a matching index or None. A stopped run may be incomplete;
         callers must not checkpoint past completed_hi.
         """
-        if not 0 <= lo <= hi <= RAW_TOTAL:
+        if not 0 <= lo <= hi <= self.space:
             raise ValueError("invalid candidate range")
         self.completed_hi = lo
         cl.enqueue_fill_buffer(self.q, self.b_out, self.zero, 0, 16)
