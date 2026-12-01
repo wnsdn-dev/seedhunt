@@ -1,5 +1,7 @@
 # seedhunt — dynamic GPU recovery queue (protocol 2)
 
+[한국어](README.ko.md)
+
 For an owner recovering a 12-word English BIP39 wallet with exactly four unknown
 words in known positions, no additional passphrase, and the known Ethereum address
 at **`m/44'/60'/0'/0/0`**. Other paths/address indices are rejected.
